@@ -11,8 +11,8 @@ const MIN_YEAR = 1900;
 const MAX_YEAR = 2100;
 
 type NumberRule =
-  | { kind: 'nonNegative'; max?: number }
-  | { kind: 'positive'; max?: number }
+  | { kind: 'nonNegative'; max: number }
+  | { kind: 'positive'; max: number }
   | { kind: 'wholeNumber'; min: number; max: number };
 
 function outOfRange(field: ValidationField, min: number, max: number): ValidationError {
@@ -26,15 +26,20 @@ function numberError(
 ): ValidationError | undefined {
   if (value === undefined) return { field, code: 'required' };
   if (!Number.isFinite(value)) return { field, code: 'notANumber' };
-  if (rule.kind === 'wholeNumber') {
-    if (!Number.isInteger(value)) return { field, code: 'mustBeInteger' };
-    return value < rule.min || value > rule.max ? outOfRange(field, rule.min, rule.max) : undefined;
+  switch (rule.kind) {
+    case 'wholeNumber':
+      if (!Number.isInteger(value)) return { field, code: 'mustBeInteger' };
+      return value < rule.min || value > rule.max
+        ? outOfRange(field, rule.min, rule.max)
+        : undefined;
+    case 'positive':
+      if (value <= 0) return { field, code: 'mustBePositive' };
+      break;
+    case 'nonNegative':
+      if (value < 0) return { field, code: 'mustBeNonNegative' };
+      break;
   }
-  if (rule.kind === 'positive' && value <= 0) return { field, code: 'mustBePositive' };
-  if (value < 0) return { field, code: 'mustBeNonNegative' };
-  return rule.max !== undefined && value > rule.max
-    ? { field, code: 'tooLarge', params: { max: rule.max } }
-    : undefined;
+  return value > rule.max ? { field, code: 'tooLarge', params: { max: rule.max } } : undefined;
 }
 
 function optionalNumberError(
@@ -88,6 +93,7 @@ function datesErrors(input: LoanInput): (ValidationError | undefined)[] {
 const PERCENT: NumberRule = { kind: 'nonNegative', max: MAX_PERCENT };
 const TERM: NumberRule = { kind: 'wholeNumber', min: 1, max: MAX_TERM_MONTHS };
 const AMOUNT: NumberRule = { kind: 'positive', max: MAX_AMOUNT };
+const CHARGES: NumberRule = { kind: 'nonNegative', max: MAX_AMOUNT };
 
 /**
  * Checks the input and returns one error per invalid field, in field order. Errors carry a
@@ -99,7 +105,7 @@ export function validate(input: LoanInput): ValidationError[] {
     numberError('termMonths', input.termMonths, TERM),
     numberError('annualRate', input.annualRate, PERCENT),
     input.insurance ? numberError('insurance.rate', input.insurance.rate, PERCENT) : undefined,
-    optionalNumberError('otherCharges', input.otherCharges, { kind: 'nonNegative' }),
+    optionalNumberError('otherCharges', input.otherCharges, CHARGES),
     optionalNumberError('solcaPercent', input.solcaPercent, PERCENT),
     ...datesErrors(input),
     optionalNumberError('maxRate', input.maxRate, { kind: 'positive', max: MAX_PERCENT }),
@@ -122,7 +128,7 @@ export function validateExistingLoan(input: ExistingLoanInput): ValidationError[
       : undefined,
     dateError('nextPaymentDate', input.nextPaymentDate, true),
     input.insurance ? numberError('insurance.rate', input.insurance.rate, PERCENT) : undefined,
-    optionalNumberError('otherCharges', input.otherCharges, { kind: 'nonNegative' }),
+    optionalNumberError('otherCharges', input.otherCharges, CHARGES),
     dateError('extraPayment.date', input.extraPayment.date, true),
     numberError('extraPayment.amount', input.extraPayment.amount, AMOUNT),
   ] satisfies (ValidationError | undefined)[];
