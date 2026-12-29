@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { simulate } from '@/core/simulate';
-import type { LoanInput } from '@/core/types';
-import { validate } from '@/core/validate';
+import type { ExistingLoanInput, ExistingLoanTerms, LoanInput } from '@/core/types';
+import { validate, validateExistingLoan } from '@/core/validate';
 
 const valid: LoanInput = {
   amount: 10000,
@@ -82,6 +82,26 @@ describe('validate', () => {
     expect(validate({ ...valid, ...change })).toEqual([error]);
   });
 
+  it('accepts every limit itself', () => {
+    expect(
+      validate({
+        ...valid,
+        amount: 1e9,
+        termMonths: 360,
+        annualRate: 100,
+        otherCharges: 1e9,
+        firstPaymentDate: '1900-01-01',
+      }),
+    ).toEqual([]);
+    expect(validate({ ...valid, termMonths: 1, firstPaymentDate: '2100-12-31' })).toEqual([]);
+  });
+
+  it('caps other charges at the largest amount', () => {
+    expect(validate({ ...valid, otherCharges: 2e9 })).toEqual([
+      { field: 'otherCharges', code: 'tooLarge', params: { max: 1e9 } },
+    ]);
+  });
+
   it('treats a missing amount as required', () => {
     const input = { ...valid, amount: undefined } as unknown as LoanInput;
     expect(validate(input)).toEqual([{ field: 'amount', code: 'required' }]);
@@ -106,6 +126,65 @@ describe('validate', () => {
       ok: false,
       errors: [{ field: 'amount', code: 'mustBePositive' }],
     });
+  });
+});
+
+const terms: ExistingLoanTerms = {
+  balance: 8000,
+  remainingPayments: 8,
+  annualRate: 12,
+  rateType: 'nominal',
+  nextPaymentDate: '2027-05-15',
+  extraPayment: { date: '2027-04-25', amount: 2000, effect: 'reducePayment' },
+};
+const existing: ExistingLoanInput = { ...terms, method: 'french', currentPayment: 888.49 };
+
+describe('validateExistingLoan', () => {
+  it('accepts a complete input', () => {
+    const insurance = { rate: 1.2, unit: 'percentPerYear' } as const;
+    expect(validateExistingLoan({ ...existing, insurance, otherCharges: 1.5 })).toEqual([]);
+  });
+
+  it('needs no current payment under the German method', () => {
+    expect(validateExistingLoan({ ...terms, method: 'german' })).toEqual([]);
+  });
+
+  it.each([
+    [{ balance: 0 }, { field: 'balance', code: 'mustBePositive' }],
+    [
+      { remainingPayments: 361 },
+      { field: 'remainingPayments', code: 'outOfRange', params: { min: 1, max: 360 } },
+    ],
+    [{ annualRate: 101 }, { field: 'annualRate', code: 'tooLarge', params: { max: 100 } }],
+    [{ currentPayment: 0 }, { field: 'currentPayment', code: 'mustBePositive' }],
+    [{ nextPaymentDate: '2027-02-30' }, { field: 'nextPaymentDate', code: 'invalidDate' }],
+    [
+      { insurance: { rate: -1, unit: 'percentPerYear' } },
+      { field: 'insurance.rate', code: 'mustBeNonNegative' },
+    ],
+    [{ otherCharges: -1 }, { field: 'otherCharges', code: 'mustBeNonNegative' }],
+    [
+      { extraPayment: { ...existing.extraPayment, date: '2027-13-01' } },
+      { field: 'extraPayment.date', code: 'invalidDate' },
+    ],
+    [
+      { extraPayment: { ...existing.extraPayment, amount: 0 } },
+      { field: 'extraPayment.amount', code: 'mustBePositive' },
+    ],
+  ] as const)('rejects %o', (change, error) => {
+    expect(validateExistingLoan({ ...existing, ...change })).toEqual([error]);
+  });
+
+  it('treats both missing dates as required', () => {
+    const input = {
+      ...existing,
+      nextPaymentDate: undefined,
+      extraPayment: { ...existing.extraPayment, date: undefined },
+    } as unknown as ExistingLoanInput;
+    expect(validateExistingLoan(input)).toEqual([
+      { field: 'nextPaymentDate', code: 'required' },
+      { field: 'extraPayment.date', code: 'required' },
+    ]);
   });
 });
 
